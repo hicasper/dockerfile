@@ -37,10 +37,10 @@ jobs:
         FORCE_BUILD: ${{ inputs.force_build }}
       run: |
         set -e
-    
+
         if [ -n "$REQUESTED_TAG" ]; then
           echo "Manual tag requested: $REQUESTED_TAG"
-    
+
           # Verify that the requested tag exists upstream
           if ! git ls-remote \
             --exit-code \
@@ -50,15 +50,15 @@ jobs:
             echo "ERROR: Tag '$REQUESTED_TAG' does not exist in llama.cpp"
             exit 1
           fi
-    
+
           LATEST_RELEASE="$REQUESTED_TAG"
-    
+
           # Resolve tag to upstream commit
           RELEASE_HASH=$(git ls-remote \
             https://github.com/ggml-org/llama.cpp.git \
             "refs/tags/$LATEST_RELEASE^{}" |
             awk '{print $1}')
-    
+
           # Lightweight tags don't have ^{}
           if [ -z "$RELEASE_HASH" ]; then
             RELEASE_HASH=$(git ls-remote \
@@ -66,26 +66,26 @@ jobs:
               "refs/tags/$LATEST_RELEASE" |
               awk '{print $1}')
           fi
-    
+
           echo "Building manually requested tag: $LATEST_RELEASE"
           echo "Release hash: $RELEASE_HASH"
           echo "should_build=true" >> "$GITHUB_OUTPUT"
-    
+
         else
           echo "No manual tag specified, checking latest GitHub release"
-    
+
           RELEASE_JSON=$(curl -fsSL \
             https://api.github.com/repos/ggml-org/llama.cpp/releases/latest)
-    
+
           LATEST_RELEASE=$(echo "$RELEASE_JSON" | jq -r '.tag_name')
           RELEASE_HASH=$(echo "$RELEASE_JSON" | jq -r '.target_commitish')
-    
+
           echo "Latest llama.cpp release: $LATEST_RELEASE"
           echo "Release hash: $RELEASE_HASH"
-    
+
           if git tag | grep -Fxq "$LATEST_RELEASE"; then
             echo "Release $LATEST_RELEASE already built"
-    
+
             if [ "$FORCE_BUILD" = "true" ]; then
               echo "Force build enabled, building anyway"
               echo "should_build=true" >> "$GITHUB_OUTPUT"
@@ -97,7 +97,7 @@ jobs:
             echo "should_build=true" >> "$GITHUB_OUTPUT"
           fi
         fi
-    
+
         echo "release_tag=$LATEST_RELEASE" >> "$GITHUB_OUTPUT"
         echo "release_hash=$RELEASE_HASH" >> "$GITHUB_OUTPUT"
 
@@ -176,7 +176,7 @@ jobs:
         run: |
           # Pull Docker image
           docker pull nvidia/cuda:${{ matrix.cuda_tag }}
-          
+
           mkdir -p "$HOME/.cache/ccache"
           mkdir -p "$HOME/.cache/openssl"
 
@@ -196,7 +196,7 @@ jobs:
               apt-get install -y --no-install-recommends git cmake- curl ninja-build build-essential ccache ca-certificates perl
               curl -fsSL -o /tmp/cmake.sh https://cmake.org/files/v3.25/cmake-3.25.3-linux-aarch64.sh
               chmod +x /tmp/cmake.sh && /tmp/cmake.sh --prefix=/usr/local --skip-license
-              
+
               echo '=== Checking OpenSSL cache ==='
 
               if { [ -f /usr/local/openssl/lib/libssl.a ] && [ -f /usr/local/openssl/lib/libcrypto.a ]; } || \
@@ -226,6 +226,10 @@ jobs:
               git clone --depth 1 --branch ${{ needs.check-release.outputs.release_tag }} https://github.com/ggml-org/llama.cpp.git || \
                 (git clone https://github.com/ggml-org/llama.cpp.git && cd llama.cpp && git checkout ${{ needs.check-release.outputs.release_hash }})
               cd llama.cpp
+
+              echo '=== Fix volta fattn nbatch ==='
+              sed -i '/ggml_cuda_fattn_mma_get_config_volta/,/^}/ s/CONFIG_CASE(256, 256, 64, 128, 2, 32, 128, 64, 128, 2, false);/CONFIG_CASE(256, 256, 64, 128, 2, 32, 128, 128, 128, 2, false);/' ggml/src/ggml-cuda/fattn-mma-f16.cuh
+              git diff --exit-code ggml/src/ggml-cuda/fattn-mma-f16.cuh && { echo 'ERROR: patch failed!'; exit 1; } || true
 
               echo '=== Configuring build with Ninja ==='
               echo 'Extra args: ${{ github.event.inputs.extra_build_args }}'
